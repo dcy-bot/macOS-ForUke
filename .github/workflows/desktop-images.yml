@@ -182,13 +182,14 @@ jobs:
           text = path.read_text()
           # The marker also appears inside comments ([root] says "see [payload.runtime] below"),
           # so split on a real section header, not on the first substring match.
-          header = re.search(r'(?m)^\[payload\.runtime\]\s*$', text)
+          header = re.search(r'(?m)^\[payload\.runtime\][ \t]*$', text)
           if not header:
               raise SystemExit('board.toml has no [payload.runtime] section')
           following = re.search(r'(?m)^\[', text[header.end():])
           end = header.end() + (following.start() if following else len(text) - header.end())
           body = text[header.end():end]
-          new_body, n = re.subn(r'(?m)^enabled = false\s*$', 'enabled = true', body, count=1)
+          # No \s* here: it would swallow the trailing newline and glue the next section header on.
+          new_body, n = re.subn(r'(?m)^enabled = false[ \t]*$', 'enabled = true', body, count=1)
           print(f'payload.runtime enabled patched ({n})')
           if n != 1:
               raise SystemExit('could not enable [payload.runtime]')
