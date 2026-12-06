@@ -576,7 +576,7 @@ if hid_abi_path.is_file():
     compile_cpp(hid_cpp, HID_OUT / 'NativeHidInput.o',
                 ('-I', str(hid_inc), '-idirafter', f'{macsdk}/usr/include',
                  '-idirafter', f'{macsdk}/System/Library/Frameworks/Kernel.framework/Headers',
-                 '-DNATIVE_HID_SOURCE_API=1', '-D__MACTYPES__', '-DByte=UInt8', '-Wno-unused-private-field', '-Wno-deprecated-declarations'))
+                 '-DNATIVE_HID_SOURCE_API=1', '-D__MACTYPES__', '-DByte=unsigned char', '-Wno-unused-private-field', '-Wno-deprecated-declarations'))
     kb_enabled = (KITS / 'KeyboardCover.cpp').is_file() and (KITS / 'KeyboardProbe.cpp').is_file()
     hid_objects = [HID_OUT / 'NativeHidInput.o']
     if kb_enabled:
