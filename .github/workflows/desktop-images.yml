@@ -21,6 +21,10 @@ on:
       seed_run_id:
         required: true
         default: '47610808389'
+      addon_run_id:
+        description: 'run id that holds the macos27-gpu-addon artifact (empty = no addon)'
+        required: false
+        default: ''
       unique_chip_id:
         required: true
         default: '5A5A5A5A'
@@ -83,6 +87,15 @@ jobs:
           run-id: ${{ inputs.seed_run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: seed-artifact
+
+      - name: Download the GPU addon artifact
+        if: contains(inputs.steps, 'payload') && inputs.addon_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: macos27-gpu-addon
+          run-id: ${{ inputs.addon_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: addon-artifact
 
       - name: Install the host tools
         run: |
@@ -197,10 +210,12 @@ jobs:
           PY
           grep -n '^enabled' ../UniXNU-uke/board.toml
           ls -l "$GITHUB_WORKSPACE/kernel-artifact"
+          ADDON=$(find "$GITHUB_WORKSPACE/addon-artifact" -name 'gpuaddon-macos27.bin' -print -quit 2>/dev/null || true)
+          if [ -n "$ADDON" ]; then echo "gpu addon: $ADDON"; set -- --gpu-addon "$ADDON"; else set --; fi
           ./unixnu build payload -D ../UniXNU-uke \
             --kernel "$GITHUB_WORKSPACE/kernel-artifact/kernel.macho" \
             --unique-chip-id "${{ inputs.unique_chip_id }}" \
-            --data-ramdisk /tmp/data-seed.dbr
+            --data-ramdisk /tmp/data-seed.dbr "$@"
 
       - name: Stage the images
         if: always() && inputs.steps != ''
