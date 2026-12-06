@@ -1,0 +1,162 @@
+name: uke-macos-images
+
+# Build the two big inputs a macOS installation needs on top of the kernel:
+#   - the userdata root image (the macOS OS/SystemOS windows in the uke userdata geometry)
+#   - the payload FAT volume (kernel + ADT, optionally with the Data seed)
+# The kernel comes from the uke-kernel-min workflow artifact of the run id given below.
+# Artifacts here carry Apple-derived images: download them, flash them, then delete the run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      defconfig:
+        description: Device defconfig of the device repository configs
+        required: true
+        default: uke-macos_defconfig
+      kernel_run_id:
+        description: Run id of the uke-kernel-min run that holds the kernel artifact
+        required: true
+        default: '47605020801'
+      unique_chip_id:
+        description: Platform seed (8 hex digits)
+        required: true
+        default: '5A5A5A5A'
+      steps:
+        description: What to build
+        type: choice
+        options:
+          - userdata payload
+          - userdata
+          - payload
+        default: userdata payload
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+
+jobs:
+  images:
+    runs-on: macos-26
+    timeout-minutes: 300
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: UniXNU-uke
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: TongHuaQWQ/UniXNU
+          ref: macos
+          path: UniXNU
+          submodules: recursive
+
+      - name: Check out the SM7675 SoC layer
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/UniXNU-sm7675-common
+          ref: 98618c197e789acfd7ac6755ad23bf7e04881780
+          path: UniXNU-sm7675-common
+
+      - name: Download the kernel artifact
+        id: kernel
+        if: contains(inputs.steps, 'payload')
+        uses: actions/download-artifact@v4
+        with:
+          name: uke-kernel-min
+          run-id: ${{ inputs.kernel_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: kernel-artifact
+
+      - name: Install the host tools
+        run: |
+          set -x
+          for attempt in 1 2 3; do
+            if brew install cmake ninja unifdef llvm mtools dtc zstd blacktop/tap/ipsw; then break; fi
+            echo "::warning::brew install attempt $attempt failed; retrying"
+            brew update --quiet || true
+            sleep $((attempt * 10))
+          done
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+
+      - name: Configure the device repository
+        working-directory: UniXNU
+        run: |
+          set -eux
+          ./unixnu defconfig "${{ inputs.defconfig }}" -D ../UniXNU-uke
+          ./unixnu status --json -D ../UniXNU-uke
+
+      - name: Fetch the sources and the IPSW members
+        working-directory: UniXNU
+        run: |
+          set -eux
+          ./unixnu fetch -D ../UniXNU-uke
+          ./unixnu ipsw fetch -D ../UniXNU-uke
+          ./unixnu tree -D ../UniXNU-uke
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Build the userdata root image
+        if: contains(inputs.steps, 'userdata')
+        working-directory: UniXNU
+        run: |
+          set -eux
+          ./unixnu build userdata -D ../UniXNU-uke
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Build the payload
+        if: contains(inputs.steps, 'payload')
+        working-directory: UniXNU
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ inputs.unique_chip_id }}
+        run: |
+          set -eux
+          ls -l ../kernel-artifact
+          ./unixnu build payload -D ../UniXNU-uke \
+            --kernel ../kernel-artifact/kernel.macho \
+            --unique-chip-id "${{ inputs.unique_chip_id }}"
+
+      - name: Stage the images
+        if: always() && inputs.steps != ''
+        working-directory: UniXNU
+        run: |
+          set -eux
+          OUT=$(./unixnu status --json -D ../UniXNU-uke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          echo "output=$OUT"
+          mkdir -p "$GITHUB_WORKSPACE/images"
+          cp "$OUT/kernel/kernel.macho" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
+          cp "$OUT/payload/payload.img" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
+          cp "$OUT/payload/payload.json" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
+          cp "$OUT/package.manifest.json" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
+          cp "$OUT/runtime/"*.dbr "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
+          cp "$OUT/userdata/userdata-root.json" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
+          if [ -f "$OUT/userdata/userdata-root.img" ]; then
+            zstd -T0 -3 --sparse "$OUT/userdata/userdata-root.img" -o "$GITHUB_WORKSPACE/images/userdata-root.img.zst"
+          fi
+          ls -lhR "$GITHUB_WORKSPACE/images" | head -40
+
+      - name: Upload the images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-macos-images
+          path: images/
+          compression-level: 0
+          retention-days: 7
+
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-macos-images-logs
+          path: |
+            UniXNU/out/uke/*/*/logs/
+            UniXNU/out/uke/*/*/userdata/
+            UniXNU/out/uke/*/*/payload/
+          retention-days: 7
