@@ -44,6 +44,16 @@ jobs:
           ref: r16-uke
           path: DarwinBoot
 
+      - name: Install the uke vendor binaries
+        run: |
+          set -eux
+          # uke.dsc references Binaries/uke/RawFiles/SecParti.cfg, which the public
+          # Device-Binaries submodule does not carry; the board's extraction of the
+          # stock UEFI package provides these files, shipped here as a small tarball.
+          mkdir -p uefi-uke/Binaries/uke
+          tar -xzf macOS-ForUke/ci/uke-binaries.tar.gz -C uefi-uke/Binaries/uke
+          ls -l uefi-uke/Binaries/uke/RawFiles/SecParti.cfg uefi-uke/Binaries/uke/RawFiles/uefiplat.cfg
+
       - name: Check out the SM7675 SoC layer
         uses: actions/checkout@v4
         with:
