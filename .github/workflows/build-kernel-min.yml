@@ -254,6 +254,17 @@ jobs:
           ./unixnu ipsw fetch -D ../UniXNU-uke
           ls -lR out/ipsw | head -40
 
+      - name: Pin AdrenoMetal to the R16 commit
+        working-directory: UniXNU
+        run: |
+          set -x
+          # drivers/Adreno740 includes ../AdrenoMetal/OriginalAcceleratorABI.h, which the core
+          # submodule pin predates; fetch the reviewed R16 commit that carries it.
+          git -C drivers/AdrenoMetal fetch --depth 1 origin bfb49d4e7230e03898a51dea0d51c2ba79e69645 ||             git -C drivers/AdrenoMetal fetch origin
+          git -C drivers/AdrenoMetal checkout --detach bfb49d4e7230e03898a51dea0d51c2ba79e69645
+          git -C drivers/AdrenoMetal rev-parse HEAD
+          ls -l drivers/AdrenoMetal/OriginalAcceleratorABI.h
+
       # Pass 1 produces two things nothing else can: the compile records of a full XNU compile, and
       # the prelinked candidate the original-class audits compare against. It runs in its own config
       # directory (format 2: one tree per config), and the candidate is then staged into the target
