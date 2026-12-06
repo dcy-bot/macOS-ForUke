@@ -1,0 +1,280 @@
+name: uke-macos-desktop-images
+
+# Build the macOS 27.3 desktop install set on the ci-b334 round:
+#   userdata root image (OS + SystemOS + App windows, with the regenerated .vroot tables),
+#   payload (kernel + ADT + owner trust bundle + Data seed), and the matching kernel/data seed.
+# Kernel comes from the build-uke-kernel-min run on the same branch; the Data seed from
+# build-uke-data-seed. Artifacts carry Apple-derived images: download, flash, delete the run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      defconfig:
+        required: true
+        default: uke-macos_defconfig
+      build:
+        required: true
+        default: 26C5035r
+      kernel_run_id:
+        required: true
+        default: '47610679804'
+      seed_run_id:
+        required: true
+        default: '47610808389'
+      unique_chip_id:
+        required: true
+        default: '5A5A5A5A'
+      steps:
+        type: choice
+        options:
+          - userdata payload
+          - userdata
+          - payload
+        default: userdata payload
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+
+jobs:
+  images:
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: UniXNU-uke
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: TongHuaQWQ/UniXNU
+          ref: macos
+          path: UniXNU
+          submodules: recursive
+
+      - name: Check out the SM7675 SoC layer
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/UniXNU-sm7675-common
+          ref: 98618c197e789acfd7ac6755ad23bf7e04881780
+          path: UniXNU-sm7675-common
+
+      - name: Download the kernel artifact
+        if: contains(inputs.steps, 'payload')
+        uses: actions/download-artifact@v4
+        with:
+          name: uke-kernel-min
+          run-id: ${{ inputs.kernel_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: kernel-artifact
+
+      - name: Download the Data seed artifact
+        if: contains(inputs.steps, 'payload')
+        uses: actions/download-artifact@v4
+        with:
+          name: uke-macos-data-seed-192g
+          run-id: ${{ inputs.seed_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: seed-artifact
+
+      - name: Install the host tools
+        run: |
+          set -x
+          for attempt in 1 2 3; do
+            if brew install cmake ninja unifdef llvm lld mtools dtc zstd openssl@3 blacktop/tap/ipsw; then break; fi
+            echo "::warning::brew install attempt $attempt failed; retrying"
+            brew update --quiet || true
+            sleep $((attempt * 10))
+          done
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Configure the device repository
+        working-directory: UniXNU
+        run: |
+          set -eux
+          ./unixnu defconfig "${{ inputs.defconfig }}" -D ../UniXNU-uke
+          ./unixnu status --json -D ../UniXNU-uke
+
+      - name: Fetch the sources, the profile members and the disk images
+        working-directory: UniXNU
+        run: |
+          set -eux
+          ./unixnu fetch -D ../UniXNU-uke
+          ./unixnu ipsw fetch -D ../UniXNU-uke
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Regenerate the .vroot block tables
+        if: contains(inputs.steps, 'userdata')
+        working-directory: UniXNU
+        run: |
+          set -eux
+          mkdir -p /tmp/vroot
+          for comp in OS "Cryptex1,SystemOS" "Cryptex1,AppOS"; do
+            out=$(./unixnu ipsw fetch "$comp" -D ../UniXNU-uke | tail -1)
+            echo "$comp -> $out"
+            case "$out" in
+              *.aea) out=$(PYTHONPATH=scripts python3 -c 'import pathlib,sys; from unixnu.ipsw import decrypt_aea; print(decrypt_aea(pathlib.Path(sys.argv[1])))' "$out" | tail -1) ;;
+            esac
+            test -f "$out"
+            case "$comp" in
+              OS) name=OS ;;
+              "Cryptex1,SystemOS") name=SystemOS ;;
+              "Cryptex1,AppOS") name=App ;;
+            esac
+            echo "$name=$out" >> /tmp/vroot/windows.txt
+          done
+          cat /tmp/vroot/windows.txt
+          args=()
+          while IFS= read -r line; do args+=(--window "$line"); done < /tmp/vroot/windows.txt
+          python3 ../UniXNU-uke/ci/make-vroot-tables.py --device ../UniXNU-uke --build "${{ inputs.build }}" "${args[@]}"
+          ls -lh ../UniXNU-uke/scripts/policies/${{ inputs.build }}/*/hashes.bin
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Assemble the target tree
+        working-directory: UniXNU
+        run: |
+          set -eux
+          ./unixnu tree -D ../UniXNU-uke
+
+      - name: Build the userdata root image
+        if: contains(inputs.steps, 'userdata')
+        working-directory: UniXNU
+        run: |
+          set -eux
+          ./unixnu build userdata -D ../UniXNU-uke
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Enable the payload runtime and build the payload
+        if: contains(inputs.steps, 'payload')
+        working-directory: UniXNU
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ inputs.unique_chip_id }}
+        run: |
+          set -eux
+          SEED=$(find "$GITHUB_WORKSPACE/seed-artifact" -name data.dbr -print -quit)
+          test -n "$SEED"
+          cp "$SEED" /tmp/data-seed.dbr
+          shasum -a 256 /tmp/data-seed.dbr
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          path = Path('../UniXNU-uke/board.toml')
+          text = path.read_text()
+          marker = '[payload.runtime]'
+          head, _, tail = text.partition(marker)
+          if not _:
+              raise SystemExit('board.toml has no [payload.runtime]')
+          body, _, rest = tail.partition('\n[')
+          new_body, n = re.subn(r'(?m)^enabled = false$', 'enabled = true', body, count=1)
+          print(f'payload.runtime enabled patched ({n})')
+          path.write_text(head + marker + new_body + '\n[' + rest)
+          PY
+          ls -l "$GITHUB_WORKSPACE/kernel-artifact"
+          ./unixnu build payload -D ../UniXNU-uke \
+            --kernel "$GITHUB_WORKSPACE/kernel-artifact/kernel.macho" \
+            --unique-chip-id "${{ inputs.unique_chip_id }}" \
+            --data-ramdisk /tmp/data-seed.dbr
+
+      - name: Stage the images
+        if: always() && inputs.steps != ''
+        working-directory: UniXNU
+        run: |
+          set -eux
+          OUT=$(./unixnu status --json -D ../UniXNU-uke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          echo "output=$OUT"
+          mkdir -p "$GITHUB_WORKSPACE/images"
+          cp "$OUT/payload/payload.img" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
+          cp "$OUT/payload/payload.json" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
+          cp "$OUT/kernel/kernel.macho" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
+          cp "$OUT/userdata/userdata-root.json" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
+          cp -R "$OUT/runtime" "$GITHUB_WORKSPACE/images/runtime" 2>/dev/null || true
+          if [ -f "$OUT/userdata/userdata-root.img" ]; then
+            zstd -T0 -3 --sparse "$OUT/userdata/userdata-root.img" -o "$GITHUB_WORKSPACE/images/userdata-root.img.zst"
+            SIZE=$(stat -f %z "$GITHUB_WORKSPACE/images/userdata-root.img.zst")
+            CHUNK=$(( (SIZE + 4) / 5 ))
+            ( cd "$GITHUB_WORKSPACE/images" && split -b "$CHUNK" -d -a 1 userdata-root.img.zst chunk- )
+            ( cd "$GITHUB_WORKSPACE/images" && shasum -a 256 chunk-* userdata-root.img.zst > userdata-chunks.sha256 )
+            cat "$GITHUB_WORKSPACE/images/userdata-chunks.sha256"
+          fi
+          ls -lhR "$GITHUB_WORKSPACE/images" | head -50
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Upload the small images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-macos-desktop-small
+          path: |
+            images/payload.img
+            images/payload.json
+            images/kernel.macho
+            images/userdata/userdata-root.json
+            images/runtime/
+            images/userdata-chunks.sha256
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload the userdata chunk 0
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-macos-userdata-0
+          path: images/chunk-0
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload the userdata chunk 1
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-macos-userdata-1
+          path: images/chunk-1
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload the userdata chunk 2
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-macos-userdata-2
+          path: images/chunk-2
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload the userdata chunk 3
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-macos-userdata-3
+          path: images/chunk-3
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload the userdata chunk 4
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-macos-userdata-4
+          path: images/chunk-4
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-macos-desktop-logs
+          path: |
+            UniXNU/out/uke/*/*/logs/
+            UniXNU/out/uke/*/*/userdata/
+            UniXNU/out/uke/*/*/payload/
+          retention-days: 7
