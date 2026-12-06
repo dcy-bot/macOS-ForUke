@@ -583,7 +583,7 @@ if hid_abi_path.is_file():
         compile_cpp(KITS / 'KeyboardCover.cpp', HID_OUT / 'KeyboardCover.o',
                     ('-I', str(hid_inc), '-I', str(KITS), '-idirafter', f'{macsdk}/usr/include',
                      '-idirafter', f'{macsdk}/System/Library/Frameworks/Kernel.framework/Headers',
-                     '-DXNU_TARGET_OS_OSX=1', '-DNATIVE_HID_SOURCE_API=1',
+                     '-DXNU_TARGET_OS_OSX=1', '-DNATIVE_HID_SOURCE_API=1', '-D__MACTYPES__', '-DByte=unsigned char',
                      '-Wno-unused-private-field', '-Wno-deprecated-declarations'))
         hid_objects.append(HID_OUT / 'KeyboardCover.o')
     hid_bindings = {n: int(v, 16) + slide for n, v in hid_abi['bindings'].items()}
