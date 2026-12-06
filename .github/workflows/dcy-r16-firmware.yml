@@ -9,6 +9,10 @@ on:
       defconfig:
         required: true
         default: uke-macos_defconfig
+      payload_run_id:
+        description: 'run id that holds the dcy-r16-payload artifact (dtb + payload for bootimg)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -61,6 +65,15 @@ jobs:
           ref: 98618c197e789acfd7ac6755ad23bf7e04881780
           path: UniXNU-sm7675-common
 
+      - name: Download the payload artifact
+        if: inputs.payload_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: dcy-r16-payload
+          run-id: ${{ inputs.payload_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: payload-artifact
+
       - name: Install the host tools
         run: |
           set -x
@@ -96,7 +109,14 @@ jobs:
         working-directory: UniXNU
         run: |
           set -eux
-          ./unixnu bootimg -D ../macOS-ForUke --uefi ../uefi-uke 2>&1 | tee bootimg-build.log
+          DTB=$(find "$GITHUB_WORKSPACE/payload-artifact" -name 'hardware.dtb' -print -quit 2>/dev/null || true)
+          PAY=$(find "$GITHUB_WORKSPACE/payload-artifact" -name 'payload.img' -print -quit 2>/dev/null || true)
+          echo "dtb=$DTB payload=$PAY"
+          if [ -n "$DTB" ]; then
+            ./unixnu bootimg -D ../macOS-ForUke --uefi ../uefi-uke --dtb "$DTB" ${PAY:+--ramdisk "$PAY"} 2>&1 | tee bootimg-build.log
+          else
+            ./unixnu bootimg -D ../macOS-ForUke --uefi ../uefi-uke 2>&1 | tee bootimg-build.log
+          fi
           OUT=$(./unixnu status --json -D ../macOS-ForUke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
           echo "output=$OUT"
           find "$OUT" -maxdepth 3 -type f \( -name '*.img' -o -name '*.fd' -o -name '*.dtb' -o -name '*.json' \) -print -exec ls -l {} \;
@@ -110,6 +130,7 @@ jobs:
             UniXNU/out/**/boot/
             UniXNU/out/**/firmware/
             UniXNU/out/**/tree/build/uke/
+            uefi-uke/Build/ukePkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
           if-no-files-found: warn
           retention-days: 7
 
