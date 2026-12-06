@@ -180,15 +180,21 @@ jobs:
           from pathlib import Path
           path = Path('../UniXNU-uke/board.toml')
           text = path.read_text()
-          marker = '[payload.runtime]'
-          head, _, tail = text.partition(marker)
-          if not _:
-              raise SystemExit('board.toml has no [payload.runtime]')
-          body, _, rest = tail.partition('\n[')
-          new_body, n = re.subn(r'(?m)^enabled = false$', 'enabled = true', body, count=1)
+          # The marker also appears inside comments ([root] says "see [payload.runtime] below"),
+          # so split on a real section header, not on the first substring match.
+          header = re.search(r'(?m)^\[payload\.runtime\]\s*$', text)
+          if not header:
+              raise SystemExit('board.toml has no [payload.runtime] section')
+          following = re.search(r'(?m)^\[', text[header.end():])
+          end = header.end() + (following.start() if following else len(text) - header.end())
+          body = text[header.end():end]
+          new_body, n = re.subn(r'(?m)^enabled = false\s*$', 'enabled = true', body, count=1)
           print(f'payload.runtime enabled patched ({n})')
-          path.write_text(head + marker + new_body + '\n[' + rest)
+          if n != 1:
+              raise SystemExit('could not enable [payload.runtime]')
+          path.write_text(text[:header.end()] + new_body + text[end:])
           PY
+          grep -n '^enabled' ../UniXNU-uke/board.toml
           ls -l "$GITHUB_WORKSPACE/kernel-artifact"
           ./unixnu build payload -D ../UniXNU-uke \
             --kernel "$GITHUB_WORKSPACE/kernel-artifact/kernel.macho" \
