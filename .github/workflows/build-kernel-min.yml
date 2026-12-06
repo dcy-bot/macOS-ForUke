@@ -143,6 +143,15 @@ jobs:
           mkdir -p UniXNU-uke/build/uke
           cp UniXNU-uke/ci/vendor_boot.dtb UniXNU-uke/build/uke/uke.dtb
           ls -l UniXNU-uke/build/uke/uke.dtb
+
+      - name: Fetch the locked ath11k sources (Linux + wpa_supplicant)
+        run: |
+          set -eux
+          # prepare.sh verifies with fetch-sources.py --check, which requires every
+          # locked source under drivers/Ath12kWifi/deps; the author keeps them as a
+          # local cache, so populate them here (the linux checkout above is reused).
+          python3 UniXNU-uke/drivers/Ath12kWifi/tools/fetch-sources.py
+          ls UniXNU-uke/drivers/Ath12kWifi/deps
       - name: Check the core contract of this board
         working-directory: UniXNU-uke
         run: python3 scripts/check-core-contract.py --core ../UniXNU
