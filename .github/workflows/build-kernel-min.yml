@@ -120,7 +120,7 @@ jobs:
           # drivers/Ath12kWifi/tools/prepare-ath11k.py requires deps/linux at the
           # revision in tools/source-lock.json; it is a local cache in the author's
           # workspace, not a submodule, so a clean runner has to fetch it here.
-          DEPS=macOS-ForUke/drivers/Ath12kWifi/deps/linux
+          DEPS=UniXNU-uke/drivers/Ath12kWifi/deps/linux
           mkdir -p "$DEPS"
           git -C "$DEPS" init -q
           git -C "$DEPS" remote add origin https://github.com/gregkh/linux.git || true
@@ -140,9 +140,9 @@ jobs:
           # check-uke.py verifies MemoryMapLib.c against the compiled uke.dtb; the
           # author's base tree is the vendor_boot DTB dumped from the device, which
           # is not distributable with the repository, so it ships here as ci/vendor_boot.dtb.
-          mkdir -p macOS-ForUke/build/uke
-          cp macOS-ForUke/ci/vendor_boot.dtb macOS-ForUke/build/uke/uke.dtb
-          ls -l macOS-ForUke/build/uke/uke.dtb
+          mkdir -p UniXNU-uke/build/uke
+          cp UniXNU-uke/ci/vendor_boot.dtb UniXNU-uke/build/uke/uke.dtb
+          ls -l UniXNU-uke/build/uke/uke.dtb
       - name: Check the core contract of this board
         working-directory: UniXNU-uke
         run: python3 scripts/check-core-contract.py --core ../UniXNU
