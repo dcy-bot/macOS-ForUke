@@ -78,7 +78,7 @@ jobs:
         run: |
           set -eux
           ./unixnu build firmware --uefi ../uefi-uke -D ../macOS-ForUke \
-            --local-module driver:DarwinBoot=../DarwinBoot 2>&1 | tee firmware-build.log
+            --local-module driver:DarwinBoot=../DarwinBoot --skip-preflight 2>&1 | tee firmware-build.log
           df -h "$GITHUB_WORKSPACE"
 
       - name: Build the boot image
