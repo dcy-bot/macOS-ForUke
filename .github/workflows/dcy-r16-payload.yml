@@ -1,0 +1,153 @@
+name: dcy-r16-payload
+
+# Build the R16 payload (kernel collection + .lzma + ADT + Data seed + owner trust bundle
+# with the GPU addon CDHashes) from the CI artifacts of the matching R16 kernel and addon runs.
+on:
+  workflow_dispatch:
+    inputs:
+      defconfig:
+        required: true
+        default: uke-macos_defconfig
+      kernel_run_id:
+        required: true
+        default: '0'
+      addon_run_id:
+        required: true
+        default: '0'
+      seed_run_id:
+        required: true
+        default: '47610808389'
+      unique_chip_id:
+        required: true
+        default: '5A5A5A5A'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  payload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: macOS-ForUke
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: TongHuaQWQ/UniXNU
+          ref: macos
+          path: UniXNU
+
+      - name: Check out the SM7675 SoC layer
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/UniXNU-sm7675-common
+          ref: 98618c197e789acfd7ac6755ad23bf7e04881780
+          path: UniXNU-sm7675-common
+
+      - name: Download the kernel artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: uke-kernel-min
+          run-id: ${{ inputs.kernel_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: kernel-artifact
+
+      - name: Download the GPU addon artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: macos27-gpu-addon
+          run-id: ${{ inputs.addon_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: addon-artifact
+
+      - name: Download the Data seed artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: uke-macos-data-seed-192g
+          run-id: ${{ inputs.seed_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: seed-artifact
+
+      - name: Install the host tools
+        run: |
+          set -x
+          sudo apt-get update
+          sudo apt-get install -y build-essential git curl python3 python3-pip \
+            clang lld llvm mtools device-tree-compiler unifdef libssl-dev ninja-build
+          for t in clang ld.lld python3 make dtc fdtget fdtput mformat; do command -v "$t" || echo "MISSING $t"; done
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Configure and fetch
+        working-directory: UniXNU
+        run: |
+          set -eux
+          ./unixnu defconfig "${{ inputs.defconfig }}" -D ../macOS-ForUke
+          ./unixnu fetch -D ../macOS-ForUke
+          ./unixnu tree -D ../macOS-ForUke
+
+      - name: Build the payload
+        working-directory: UniXNU
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ inputs.unique_chip_id }}
+        run: |
+          set -eux
+          KERNEL=$(find "$GITHUB_WORKSPACE/kernel-artifact" -name 'kernel.macho' -print -quit)
+          ADDON=$(find "$GITHUB_WORKSPACE/addon-artifact" -name 'gpuaddon-macos27.bin' -print -quit)
+          SEED=$(find "$GITHUB_WORKSPACE/seed-artifact" -name 'data.dbr' -print -quit)
+          test -n "$KERNEL"; test -n "$ADDON"; test -n "$SEED"
+          cp "$SEED" /tmp/data-seed.dbr
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          path = Path('../macOS-ForUke/board.toml')
+          text = path.read_text()
+          header = re.search(r'(?m)^\[payload\.runtime\][ \t]*$', text)
+          if not header:
+              raise SystemExit('board.toml has no [payload.runtime] section')
+          following = re.search(r'(?m)^\[', text[header.end():])
+          end = header.end() + (following.start() if following else len(text) - header.end())
+          body = text[header.end():end]
+          body, enabled = re.subn(r'(?m)^enabled = false[ \t]*$', 'enabled = true', body, count=1)
+          body, bt = re.subn(r'(?m)^bluetooth_tool = .*$',
+                             '# bluetooth_tool parked: needs device BT firmware in CI', body, count=1)
+          print(f'runtime enabled={enabled} bluetooth parked={bt}')
+          path.write_text(text[:header.end()] + body + text[end:])
+          PY
+          grep -n '^enabled\|bluetooth_tool' ../macOS-ForUke/board.toml
+          OUT=$(./unixnu status --json -D ../macOS-ForUke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          python3 ../macOS-ForUke/ci/make-root-policy-bundle.py \
+            --device ../macOS-ForUke --build 26C5035r \
+            --output "$OUT/tree/build/sheng-source-storage/root-policies.bin"
+          ./unixnu build payload -D ../macOS-ForUke \
+            --kernel "$KERNEL" \
+            --unique-chip-id "${{ inputs.unique_chip_id }}" \
+            --data-ramdisk /tmp/data-seed.dbr \
+            --gpu-addon "$ADDON" 2>&1 | tee payload-build.log
+          find "$OUT" -maxdepth 3 -type f -name 'payload*' -print -exec ls -l {} \;
+
+      - name: Upload the payload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dcy-r16-payload
+          path: |
+            UniXNU/out/**/payload/
+            UniXNU/out/**/runtime/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dcy-r16-payload-logs
+          path: |
+            UniXNU/out/**/logs/
+            UniXNU/payload-build.log
+          if-no-files-found: warn
+          retention-days: 7
