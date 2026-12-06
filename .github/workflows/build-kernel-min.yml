@@ -114,6 +114,35 @@ jobs:
       # so the storage builder took the full-manifest branch and wanted the 108 MiB table this repository
       # deliberately does not ship. b274 (IOStorageFamily revision) and b275 (prepare() signature) were
       # the same class of miss. This costs seconds.
+      - name: Fetch the locked Linux sources for the ath11k/ath12k archives
+        run: |
+          set -eux
+          # drivers/Ath12kWifi/tools/prepare-ath11k.py requires deps/linux at the
+          # revision in tools/source-lock.json; it is a local cache in the author's
+          # workspace, not a submodule, so a clean runner has to fetch it here.
+          DEPS=macOS-ForUke/drivers/Ath12kWifi/deps/linux
+          mkdir -p "$DEPS"
+          git -C "$DEPS" init -q
+          git -C "$DEPS" remote add origin https://github.com/gregkh/linux.git || true
+          git -C "$DEPS" fetch -q --depth 1 origin refs/tags/v7.0.14
+          git -C "$DEPS" checkout -q FETCH_HEAD
+          REV=$(git -C "$DEPS" rev-parse HEAD)
+          echo "linux: $REV"
+          test "$REV" = "458c6079fc1d41d564c37679c8ace02cd83ee817"
+          test -f "$DEPS/drivers/net/wireless/ath/ath11k/core.c"
+          test -f "$DEPS/drivers/net/wireless/ath/ath12k/mac.c"
+          test -f "$DEPS/net/mac80211/mlme.c"
+          test -f "$DEPS/lib/crypto/arc4.c"
+
+      - name: Install the stock vendor_boot device tree
+        run: |
+          set -eux
+          # check-uke.py verifies MemoryMapLib.c against the compiled uke.dtb; the
+          # author's base tree is the vendor_boot DTB dumped from the device, which
+          # is not distributable with the repository, so it ships here as ci/vendor_boot.dtb.
+          mkdir -p macOS-ForUke/build/uke
+          cp macOS-ForUke/ci/vendor_boot.dtb macOS-ForUke/build/uke/uke.dtb
+          ls -l macOS-ForUke/build/uke/uke.dtb
       - name: Check the core contract of this board
         working-directory: UniXNU-uke
         run: python3 scripts/check-core-contract.py --core ../UniXNU
