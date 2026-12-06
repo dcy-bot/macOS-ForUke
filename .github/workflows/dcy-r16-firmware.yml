@@ -109,7 +109,7 @@ jobs:
         working-directory: UniXNU
         run: |
           set -eux
-          DTB=$(find "$GITHUB_WORKSPACE/payload-artifact" -name 'hardware.dtb' -print -quit 2>/dev/null || true)
+          DTB="$GITHUB_WORKSPACE/macOS-ForUke/ci/vendor_boot.dtb"
           PAY=$(find "$GITHUB_WORKSPACE/payload-artifact" -name 'payload.img' -print -quit 2>/dev/null || true)
           echo "dtb=$DTB payload=$PAY"
           if [ -n "$DTB" ]; then
