@@ -145,6 +145,17 @@ jobs:
           set -eux
           ./unixnu tree -D ../UniXNU-uke
 
+      - name: Build the root-policy handoff bundle
+        if: contains(inputs.steps, 'payload')
+        working-directory: UniXNU
+        run: |
+          set -eux
+          OUT=$(./unixnu status --json -D ../UniXNU-uke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          python3 ../UniXNU-uke/ci/make-root-policy-bundle.py \
+            --device ../UniXNU-uke --build "${{ inputs.build }}" \
+            --output "$OUT/tree/build/sheng-source-storage/root-policies.bin"
+          ls -l "$OUT/tree/build/sheng-source-storage/root-policies.bin"
+
       - name: Build the userdata root image
         if: contains(inputs.steps, 'userdata')
         working-directory: UniXNU
