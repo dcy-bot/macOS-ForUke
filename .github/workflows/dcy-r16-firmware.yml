@@ -1,0 +1,117 @@
+name: dcy-r16-firmware
+
+# Build the R16 boot image (UEFI firmware volume from Allenwdk/uefi-uke@uke plus
+# TongHuaQWQ/DarwinBoot@r16-uke) with the device repository's own
+# `unixnu build firmware` + `unixnu bootimg` steps, then upload boot.img.
+on:
+  workflow_dispatch:
+    inputs:
+      defconfig:
+        required: true
+        default: uke-macos_defconfig
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: macOS-ForUke
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: TongHuaQWQ/UniXNU
+          ref: macos
+          path: UniXNU
+
+      - name: Check out the UEFI firmware
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/uefi-uke
+          ref: uke
+          path: uefi-uke
+
+      - name: Check out DarwinBoot (r16-uke)
+        uses: actions/checkout@v4
+        with:
+          repository: TongHuaQWQ/DarwinBoot
+          ref: r16-uke
+          path: DarwinBoot
+
+      - name: Check out the SM7675 SoC layer
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/UniXNU-sm7675-common
+          ref: 98618c197e789acfd7ac6755ad23bf7e04881780
+          path: UniXNU-sm7675-common
+
+      - name: Install the host tools
+        run: |
+          set -x
+          sudo apt-get update
+          sudo apt-get install -y build-essential git curl python3 python3-pip \
+            uuid-dev nasm acpica-tools device-tree-compiler mtools unifdef libssl-dev ninja-build
+          if [ -f uefi-uke/setup_env.sh ]; then bash uefi-uke/setup_env.sh -p apt || true; fi
+          for t in clang lld-link llvm-ar python3 make dtc fdtget fdtput mformat; do
+            command -v "$t" || echo "MISSING $t"
+          done
+          clang --version | head -n 1
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Configure and fetch
+        working-directory: UniXNU
+        run: |
+          set -eux
+          ./unixnu defconfig "${{ inputs.defconfig }}" -D ../macOS-ForUke
+          ./unixnu fetch -D ../macOS-ForUke
+          ./unixnu tree -D ../macOS-ForUke
+
+      - name: Build the firmware
+        id: firmware
+        working-directory: UniXNU
+        run: |
+          set -eux
+          ./unixnu build firmware --uefi ../uefi-uke -D ../macOS-ForUke \
+            --local-module driver:DarwinBoot=../DarwinBoot 2>&1 | tee firmware-build.log
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Build the boot image
+        id: bootimg
+        working-directory: UniXNU
+        run: |
+          set -eux
+          ./unixnu bootimg -D ../macOS-ForUke --uefi ../uefi-uke 2>&1 | tee bootimg-build.log
+          OUT=$(./unixnu status --json -D ../macOS-ForUke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          echo "output=$OUT"
+          find "$OUT" -maxdepth 3 -type f \( -name '*.img' -o -name '*.fd' -o -name '*.dtb' -o -name '*.json' \) -print -exec ls -l {} \;
+
+      - name: Upload the images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dcy-r16-boot
+          path: |
+            UniXNU/out/**/boot/
+            UniXNU/out/**/firmware/
+            UniXNU/out/**/tree/build/uke/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dcy-r16-firmware-logs
+          path: |
+            UniXNU/out/**/logs/
+            UniXNU/firmware-build.log
+            UniXNU/bootimg-build.log
+            uefi-uke/Build/ukePkg/DEBUG_CLANGPDB/FV/*.log
+          if-no-files-found: warn
+          retention-days: 7
