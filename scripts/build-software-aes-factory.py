@@ -83,13 +83,11 @@ def main():
     # produces the wrong arm64e virtual PAC discriminator.
     header_src = source.with_name('OriginalAESABI.h')
     if header_src.is_file():
-        header27 = header_src.read_text().replace(
-            'OSDeclareDefaultStructors(IOCryptoAccelerator)',
-            'OSDeclareDefaultStructors(IOCryptoAccelerator)\npublic:\n  virtual const char *getAlgorithmName();',
-        ).replace(
-            '  virtual const char *getAlgorithmName();\n  virtual IOReturn performAES',
-            '  const char *getAlgorithmName() override;\n  virtual IOReturn performAES',
-        )
+        # The header now carries its own NATIVE_AES_DARWIN26 layout: keep it verbatim and define
+        # NATIVE_AES_DARWIN26 for the compile. The two old text splices no longer match the guarded
+        # header, and the result declared getAlgorithmName() without the override keyword, which a
+        # newer clang fails under the kernel record's -Werror.
+        header27 = header_src.read_text()
         (factory / 'OriginalAESABI.h').write_text(header27)
     generated = factory / 'NativeAES.cpp'
     generated.write_text(source.read_text() + '''
@@ -104,7 +102,8 @@ extern "C" IOService *native_software_aes_create(void) { return new NativeAES; }
                                              ['-I', str(factory),
                                               '-I', str(source.parent),
                                               '-I', str(ROOT / '.cache/xnu-work/osfmk'),
-                                              '-Wno-missing-designated-field-initializers'])
+                                              '-Wno-missing-designated-field-initializers',
+                                              '-DNATIVE_AES_DARWIN26=1'])
     result = subprocess.run([str(item) for item in command], cwd=record['directory'],
                             capture_output=True, text=True)
     (OUT / 'factory-compile.log').write_text(result.stdout + result.stderr)
