@@ -2,7 +2,7 @@ name: uke-macos-images
 
 # Build the two big inputs a macOS installation needs on top of the kernel:
 #   - the userdata root image (the macOS OS/SystemOS windows in the uke userdata geometry)
-#   - the payload FAT volume (kernel + ADT, optionally with the Data seed)
+#   - the Data seed (macOS first-install Data volume) and the payload FAT volume that carries it
 # The kernel comes from the uke-kernel-min workflow artifact of the run id given below.
 # Artifacts here carry Apple-derived images: download them, flash them, then delete the run.
 
@@ -12,7 +12,7 @@ on:
       defconfig:
         description: Device defconfig of the device repository configs
         required: true
-        default: uke-macos_defconfig
+        default: uke-userland_defconfig
       kernel_run_id:
         description: Run id of the uke-kernel-min run that holds the kernel artifact
         required: true
@@ -21,6 +21,10 @@ on:
         description: Platform seed (8 hex digits)
         required: true
         default: '5A5A5A5A'
+      data_gib:
+        description: Size of the macOS Data volume in GiB
+        required: true
+        default: '8'
       steps:
         description: What to build
         type: choice
@@ -38,6 +42,9 @@ env:
   HOMEBREW_NO_AUTO_UPDATE: 1
   HOMEBREW_NO_INSTALL_CLEANUP: 1
   HOMEBREW_NO_ENV_HINTS: 1
+  # The Data volume UUID the userland kernel mounts (configs/uke-userland_defconfig,
+  # CONFIG_XNU_OWNER_DATA_VOLUME_UUID).
+  DATA_VOLUME_UUID: 292E72B9-7594-431D-ADBC-2D354CC918DD
 
 jobs:
   images:
@@ -78,7 +85,7 @@ jobs:
         run: |
           set -x
           for attempt in 1 2 3; do
-            if brew install cmake ninja unifdef llvm mtools dtc zstd blacktop/tap/ipsw; then break; fi
+            if brew install cmake ninja unifdef llvm lld mtools dtc zstd blacktop/tap/ipsw; then break; fi
             echo "::warning::brew install attempt $attempt failed; retrying"
             brew update --quiet || true
             sleep $((attempt * 10))
@@ -110,6 +117,85 @@ jobs:
           ./unixnu build userdata -D ../UniXNU-uke
           df -h "$GITHUB_WORKSPACE"
 
+      - name: Inspect the fetched IPSW members
+        if: contains(inputs.steps, 'userdata')
+        working-directory: UniXNU
+        run: |
+          set -eux
+          OUT=$(./unixnu status --json -D ../UniXNU-uke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          echo "output=$OUT"
+          ls -lh "$OUT/userdata" || true
+          cat "$OUT/userdata/userdata-root.json" || true
+          echo '=== candidate disk images ==='
+          find "$GITHUB_WORKSPACE" -maxdepth 8 \( -name '*.dmg' -o -name '*.dmg.aea' -o -name '*.img' \) -size +50M -print 2>/dev/null | head -40 || true
+          find "$GITHUB_WORKSPACE/UniXNU/out" "$GITHUB_WORKSPACE/UniXNU/.cache" -name '*.dmg' -print 2>/dev/null | head -40 || true
+
+      - name: Resolve the root volume UUID and build the Data seed
+        id: seed
+        if: contains(inputs.steps, 'userdata') && contains(inputs.steps, 'payload')
+        working-directory: UniXNU
+        run: |
+          set -eux
+          OUT=$(./unixnu status --json -D ../UniXNU-uke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          OSIMG=$(find "$GITHUB_WORKSPACE/UniXNU/out" "$GITHUB_WORKSPACE/UniXNU/.cache" -name '*.dmg' -size +500M -print 2>/dev/null | head -1)
+          if [ -z "$OSIMG" ]; then
+            echo "::error::no decrypted OS disk image found under out/ or .cache/"
+            find "$GITHUB_WORKSPACE/UniXNU/out" "$GITHUB_WORKSPACE/UniXNU/.cache" -name '*.dmg*' -print 2>/dev/null | head -20 || true
+            exit 1
+          fi
+          echo "OS image: $OSIMG"
+          MNT=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$MNT" "$OSIMG"
+          diskutil apfs list -plist > /tmp/apfs.plist || true
+          diskutil apfs list > /tmp/apfs.txt || true
+          cat /tmp/apfs.txt || true
+          ROOT_UUID=$(python3 - <<'PY'
+          import plistlib
+          try:
+              data = plistlib.load(open('/tmp/apfs.plist','rb'))
+          except Exception:
+              data = {}
+          uuids = []
+          for cont in data.get('APFSContainers', []):
+              for vol in cont.get('APFSVolumes', []):
+                  role = vol.get('Role') or ''
+                  name = vol.get('Name') or ''
+                  uuid = vol.get('APFSVolumeUUID') or ''
+                  if uuid:
+                      uuids.append((role, name, uuid))
+          for role, name, uuid in uuids:
+              if role == 'System':
+                  print(uuid); raise SystemExit
+          for role, name, uuid in uuids:
+              if 'System' in name or 'Macintosh' in name:
+                  print(uuid); raise SystemExit
+          if len(uuids) == 1:
+              print(uuids[0][2])
+          PY
+          )
+          hdiutil detach "$MNT" || true
+          echo "root volume uuid: ${ROOT_UUID:-<none>}"
+          if [ -z "$ROOT_UUID" ]; then
+            echo "::error::could not resolve the root volume UUID from $OSIMG"
+            exit 1
+          fi
+          echo "ROOT_UUID=$ROOT_UUID" >> "$GITHUB_ENV"
+          # payload.py takes the root volume UUID from board.toml [payload.adt]; patch the checkout
+          # so the ADT matches the OS image we just built the root image from.
+          python3 - "$GITHUB_WORKSPACE/UniXNU-uke/board.toml" "$ROOT_UUID" <<'PY'
+          import re, sys
+          path, uuid = sys.argv[1], sys.argv[2]
+          text = open(path).read()
+          text, n = re.subn(r'root_match_volume_uuid = "[^"]*"', f'root_match_volume_uuid = "{uuid}"', text, count=1)
+          open(path, 'w').write(text)
+          print(f'board.toml root_match_volume_uuid patched ({n}): {uuid}')
+          PY
+          grep -n 'root_match_volume_uuid' "$GITHUB_WORKSPACE/UniXNU-uke/board.toml" || true
+          sudo -E python3 scripts/make-macos-data-seed.py "$OSIMG" "$OUT/data.dbr" \
+            --gib "${{ inputs.data_gib }}" --skip-setup --auto-login \
+            --user uke:uke --volume-uuid "$DATA_VOLUME_UUID"
+          ls -lh "$OUT/data.dbr"
+
       - name: Build the payload
         if: contains(inputs.steps, 'payload')
         working-directory: UniXNU
@@ -118,9 +204,14 @@ jobs:
         run: |
           set -eux
           ls -l ../kernel-artifact
+          OUT=$(./unixnu status --json -D ../UniXNU-uke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          args=()
+          if [ -f "$OUT/data.dbr" ]; then args+=(--data-ramdisk "$OUT/data.dbr"); fi
+          echo "payload args: ${args[*]:-<none>}"
           ./unixnu build payload -D ../UniXNU-uke \
             --kernel ../kernel-artifact/kernel.macho \
-            --unique-chip-id "${{ inputs.unique_chip_id }}"
+            --unique-chip-id "${{ inputs.unique_chip_id }}" \
+            "${args[@]}"
 
       - name: Stage the images
         if: always() && inputs.steps != ''
@@ -134,7 +225,7 @@ jobs:
           cp "$OUT/payload/payload.img" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
           cp "$OUT/payload/payload.json" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
           cp "$OUT/package.manifest.json" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
-          cp "$OUT/runtime/"*.dbr "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
+          cp "$OUT/data.dbr" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
           cp "$OUT/userdata/userdata-root.json" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
           if [ -f "$OUT/userdata/userdata-root.img" ]; then
             zstd -T0 -3 --sparse "$OUT/userdata/userdata-root.img" -o "$GITHUB_WORKSPACE/images/userdata-root.img.zst"
