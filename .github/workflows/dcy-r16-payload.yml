@@ -138,6 +138,7 @@ jobs:
           path: |
             UniXNU/out/**/payload/
             UniXNU/out/**/runtime/
+            UniXNU/out/**/device-tree/
           if-no-files-found: warn
           retention-days: 7
 
