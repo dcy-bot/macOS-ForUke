@@ -203,7 +203,7 @@ archives = [
   "build-uke-usb.py",
   # libQcomXnuUsbDebug.a (package/qcom-usb-debug), built against this tree's own compile records with
   # soc/Uke.h. The kernel links it when CONFIG_XNU_QCOM_USB_DEBUG is on, which it now is.
-  "build-qcom-usb-debug.py",
+  # "build-qcom-usb-debug.py",
   # libUkeUfsLog.a (package/UfsLog.cpp + package/UfsLogKernel.c): the freestanding UFS transport that
   # gives UkeLastLog.c's userdata half its native_ufs_log_* symbols without CONFIG_XNU_NATIVE_UFS.
   # configs/uke-macos_defconfig force-loads it through CONFIG_XNU_EXTRA_LD_ARCHIVES, so a configuration
