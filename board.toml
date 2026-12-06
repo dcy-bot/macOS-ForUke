@@ -210,7 +210,7 @@ data_gib = 192
 skip_setup = false
 gpu_addon = false
 trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
-bluetooth_tool = "scripts/build-bluetooth-userspace.py"
+# bluetooth_tool = "scripts/build-bluetooth-userspace.py"   # needs msbtfw12.mbn from the device; not needed for the first boot
 bluetooth_target = "macos27"
 enabled = false
 
