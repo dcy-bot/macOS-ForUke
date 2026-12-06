@@ -144,14 +144,25 @@ jobs:
           cp UniXNU-uke/ci/vendor_boot.dtb UniXNU-uke/build/uke/uke.dtb
           ls -l UniXNU-uke/build/uke/uke.dtb
 
-      - name: Fetch the locked ath11k sources (Linux + wpa_supplicant)
+      - name: Fetch the locked ath11k sources (Linux + FreeBSD + wpa_supplicant)
         run: |
           set -eux
-          # prepare.sh verifies with fetch-sources.py --check, which requires every
+          # prepare.sh verifies with fetch-sources.py --check, which needs every
           # locked source under drivers/Ath12kWifi/deps; the author keeps them as a
-          # local cache, so populate them here (the linux checkout above is reused).
-          python3 UniXNU-uke/drivers/Ath12kWifi/tools/fetch-sources.py
-          ls UniXNU-uke/drivers/Ath12kWifi/deps
+          # local cache, so populate them here. freebsd-src's releng/15.1 has moved
+          # past the locked commit, so the checkout is seeded at the pinned revision.
+          MOD=UniXNU-uke/drivers/Ath12kWifi
+          FB=$MOD/deps/freebsd
+          mkdir -p "$FB"
+          git -C "$FB" init -q
+          git -C "$FB" remote add origin https://github.com/freebsd/freebsd-src.git || true
+          git -C "$FB" sparse-checkout init --no-cone || true
+          printf '%s\n' '/sys/compat/linuxkpi/' '/sys/net80211/' '/sys/sys/' > "$FB/.git/info/sparse-checkout"
+          git -C "$FB" -c protocol.version=2 fetch -q --depth 1 --filter=blob:none origin 95719d8a895bf8170851e9844d9b4092b1d2b6fe
+          git -C "$FB" checkout -q FETCH_HEAD
+          test "$(git -C "$FB" rev-parse HEAD)" = 95719d8a895bf8170851e9844d9b4092b1d2b6fe
+          python3 "$MOD/tools/fetch-sources.py"
+          ls "$MOD/deps"
       - name: Check the core contract of this board
         working-directory: UniXNU-uke
         run: python3 scripts/check-core-contract.py --core ../UniXNU
