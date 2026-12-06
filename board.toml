@@ -628,7 +628,7 @@ kernel_args = [
   # PE_sync_panic_buffers) and then calls PEHaltRestart(kPEPanicRestartCPU). Note the remainder: that
   # reset goes through gIOPlatform, so a panic taken before an IOPlatformExpert exists still spins
   # (PEHaltRestartInternal returns -1) -- the stall probe and the lock watchdog cover that window.
-  "debug=0x14a",
+  "debug=0x14e",
   # Round b170 (2026-11-13) switched the hand-rolled GIC path OFF and moved to the upstream one:
   #   * upstream's device records state it plainly - "Gunyah hypervisor: SGIs are not delivered, so
   #     IPIs use armcpu-spi-ipi=1" (UniXNU catalogue, device record for the same SoC class), and
