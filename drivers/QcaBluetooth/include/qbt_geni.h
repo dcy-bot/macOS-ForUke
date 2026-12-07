@@ -43,7 +43,7 @@ struct qbt_geni {
     uint32_t fault_irq[4]; /* M, S, TX DMA and RX DMA status from a failed service turn. */
     uint64_t stop_deadline;
     int error;
-    bool tx_busy, rx_busy, flow, irq_pending;
+    bool tx_busy, rx_busy, flow, irq_pending, skip_rx_break;
 };
 /* Engine must be idle, supplied with its UART microcode and functional clocks. */
 int qbt_geni_prepare(struct qbt_geni *, const struct qbt_geni_ops *,
@@ -57,6 +57,9 @@ bool qbt_geni_service(struct qbt_geni *);
 size_t qbt_geni_write(struct qbt_geni *, const uint8_t *, size_t);
 bool qbt_geni_drained(struct qbt_geni *);
 void qbt_geni_set_flow(struct qbt_geni *, bool);
+/* TX CTS handling: the private fork toggles the CTS override for the ROM query.
+ * The public snapshot only exposes the TX flow-control switch. */
+void qbt_geni_set_tx_cts(struct qbt_geni *, bool enabled);
 /* Cancel RX only after TX drains, then finish from IRQ or timed service turns.
  * Clock gating is allowed only at STOPPED with an external RX wake armed. */
 int qbt_geni_quiesce(struct qbt_geni *);
