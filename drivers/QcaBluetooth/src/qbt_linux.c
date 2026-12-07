@@ -131,3 +131,11 @@ int qbt_shutdown(struct qbt *q) {
     q->command_length=q->command_offset=q->control_length=0;q->retry_at=q->idle_at=q->write_retry_at=0;
     q->header_need=q->body=0;q->info.state=0;q->info.error=e;return e;
 }
+
+int qbt_boot_controller(struct qbt *q, enum qbt_controller controller, uint32_t speed, const uint8_t address[6]) {
+    switch (controller) {
+    case QBT_CONTROLLER_WCN6750: return qbt_boot_soc(q, QBT_SOC_WCN6750, speed, address);
+    case QBT_CONTROLLER_WCN7850: return qbt_boot_soc(q, QBT_SOC_WCN7850, speed, address);
+    }
+    return -EINVAL;
+}
