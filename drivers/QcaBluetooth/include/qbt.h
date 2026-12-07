@@ -85,6 +85,14 @@ enum qbt_soc_type {
 };
 /* address uses display/network order; the Linux adapter converts to bdaddr_t. */
 int qbt_boot_soc(struct qbt *, enum qbt_soc_type, uint32_t baud, const uint8_t address[6]);
+
+/* The uke fork drives the controller by its boot type; the public snapshot only
+ * carries the Linux adapter's SoC type, so the wrapper below maps one to one. */
+enum qbt_controller {
+    QBT_CONTROLLER_WCN7850 = 0,
+    QBT_CONTROLLER_WCN6750 = 1,
+};
+int qbt_boot_controller(struct qbt *, enum qbt_controller, uint32_t baud, const uint8_t address[6]);
 int qbt_boot(struct qbt *, uint32_t baud, const uint8_t address[6]);
 int qbt_shutdown(struct qbt *);
 void qbt_get_info(const struct qbt *, struct qbt_info *);
