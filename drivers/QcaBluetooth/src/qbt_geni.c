@@ -178,6 +178,13 @@ void qbt_geni_set_flow(struct qbt_geni *g,bool enabled) {
     wr(g,G_TX_CFG,enabled?(cfg&~2u):(cfg|2u));
     rfr(g,g->rx_busy && g->state==QBT_GENI_RUN);barrier(g);
 }
+void qbt_geni_set_tx_cts(struct qbt_geni *g,bool enabled) {
+    /* The uke fork overrides the TX CTS line through a GENI register this
+     * snapshot does not model; the ROM query only needs CTS ignored, which is
+     * exactly what disabling TX flow control does, and the boot path restores
+     * it before the controller changes to 3 Mbaud. */
+    qbt_geni_set_flow(g,enabled);
+}
 int qbt_geni_quiesce(struct qbt_geni *g) {
     if(g->state==QBT_GENI_STOPPED)return 0;
     if(g->state==QBT_GENI_FAILED)return g->error;
