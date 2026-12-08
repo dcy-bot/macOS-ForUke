@@ -755,10 +755,8 @@ kernel_args = [
   "offline-mobile-graphics-client=1",
   "offline-mobile-graphics-load=1",
   # Boot-time Ethernet en0 (ShengEthernet) + Adreno 732 GPU + AGXAccelerator + Metal handoff
-  "ethernet=1",
-  "battery=1",
-  "uke-wifi=3",
-  "dpu-scanout=2",
+    "battery=1",
+    "dpu-scanout=2",
   # "sheng-wifi-aj=1",
   "sheng-log=1",
   # "uke-log-first=2961408",
@@ -829,8 +827,7 @@ kernel_args = [
   # before powering WCN6750 rails, so early boot is unaffected. Add `log-bluetooth=2` (controller RX/
   # process trace) or `log-bluetooth=3` (HCI ring buffer) or `bt-rails=0` (skip RPMh vote) when
   # debugging (keep total kernel_args <= 1000 bytes).
-  "bluetooth=1",
-  # "bt-rails=0",
+    # "bt-rails=0",
   "disable-watchdogd=1",
   # "exec-log=1",
   "log=1",
@@ -865,7 +862,8 @@ kernel_args = [
   # stays too: that is the argument package/ShengPlatformPower.cpp reads for our own integration.
   "pmgr=2",
   # NativeUfs.cpp:1566 reads `data-persist` (not `sheng-data-persist`).
-  "data-persist=2",
+  "native-ufs-diagnostics=1",
+    "data-persist=2",
   # "sheng-staged-apps=1",   (see the note above: dropped for the 1000-byte command-line cap)
   # sheng-log=1 is OFF for this round, and it is the one variable changed. It is the switch for
   # package/UkeLastLog.c, whose writer is started from the first csr_check and whose transport
