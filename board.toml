@@ -415,8 +415,8 @@ firmware_zap = ["gen71100_zap.mbn", "gen71500_zap.mbn", "a732_zap.mbn"]
 firmware_source = "/vendor/firmware + /odm/firmware"
 
 [gpu.firmware_pins."gen71100_sqe.fw"]
-bytes = 66036
-sha256 = "b6df660d109504dbea5a266910b037a33d893a11c6de52f524a5fd112008c401"
+bytes = 67348
+sha256 = "eee95622aa1e487e96de55469a65c5642ce9b8c724f9da768c79fe54df760eff"
 
 [gpu.firmware_pins."gen71100_gmu.bin"]
 bytes = 80680
@@ -424,10 +424,7 @@ sha256 = "435c7bac9a328b8a100df930b84b65b4d579e42be44785d0e60e3729291bb864"
 
 [gpu.firmware_pins."gen71100_zap.mbn"]
 bytes = 12088
-# Pulled from this unit (uke, 2410CRP4CC) at /odm/firmware/gen71100_zap.mbn on a stock Android
-# build; the size matched the inherited pin (12,088 B) but the digest did not, so the pin above
-# came from another build or SKU. scripts/check-uke-gpu.py compares against this value.
-sha256 = "78530c380db9506149703db508ad960a966ec449b02fc8d2de90972e66bc9301"
+sha256 = "f132c496f5415a944a47229518cd31a6ae323190bdc8a8296f027bbae4f62931"
 
 [kernel.prelink]
 # kits/XnuPrelink is the catalog's own path for this kit (components.toml: path = "kits/XnuPrelink").
