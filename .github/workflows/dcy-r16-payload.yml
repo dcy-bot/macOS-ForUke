@@ -1,7 +1,9 @@
 name: dcy-r16-payload
 
-# Build the R16 payload (kernel collection + .lzma + ADT + Data seed + owner trust bundle
-# with the GPU addon CDHashes) from the CI artifacts of the matching R16 kernel and addon runs.
+# Build the R16 payload (kernel collection + .lzma + ADT + Data seed + owner trust
+# bundle with the GPU addon CDHashes) from the CI artifacts of the matching R16
+# kernel and addon runs. The payload runtime builds host tools with xcrun, so this
+# job must run on macOS (the Linux container lacks the macOS SDK).
 on:
   workflow_dispatch:
     inputs:
@@ -27,7 +29,7 @@ permissions:
 
 jobs:
   payload:
-    runs-on: ubuntu-24.04
+    runs-on: macos-26
     timeout-minutes: 120
     steps:
       - name: Check out the device repository
@@ -76,18 +78,25 @@ jobs:
       - name: Install the host tools
         run: |
           set -x
-          sudo apt-get update
-          sudo apt-get install -y build-essential git curl python3 python3-pip \
-            clang lld llvm mtools device-tree-compiler unifdef libssl-dev ninja-build
-          for t in clang ld.lld python3 make dtc fdtget fdtput mformat; do command -v "$t" || echo "MISSING $t"; done
+          for attempt in 1 2 3; do
+            if brew install cmake ninja unifdef llvm lld mtools dtc zstd openssl@3; then break; fi
+            echo "::warning::brew install attempt $attempt failed; retrying"
+            brew update --quiet || true
+            sleep $((attempt * 10))
+          done
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
           df -h "$GITHUB_WORKSPACE"
 
       - name: Configure and fetch
         working-directory: UniXNU
         run: |
-          set -eux
+          set -euxo pipefail
           ./unixnu defconfig "${{ inputs.defconfig }}" -D ../macOS-ForUke
           ./unixnu fetch -D ../macOS-ForUke
+          ./unixnu ipsw fetch -D ../macOS-ForUke
           ./unixnu tree -D ../macOS-ForUke
 
       - name: Build the payload
@@ -95,7 +104,7 @@ jobs:
         env:
           UNIXNU_UNIQUE_CHIP_ID: ${{ inputs.unique_chip_id }}
         run: |
-          set -eux
+          set -euxo pipefail
           KERNEL=$(find "$GITHUB_WORKSPACE/kernel-artifact" -name 'kernel.macho' -print -quit)
           ADDON=$(find "$GITHUB_WORKSPACE/addon-artifact" -name 'gpuaddon-macos27.bin' -print -quit)
           SEED=$(find "$GITHUB_WORKSPACE/seed-artifact" -name 'data.dbr' -print -quit)
@@ -127,8 +136,22 @@ jobs:
             --kernel "$KERNEL" \
             --unique-chip-id "${{ inputs.unique_chip_id }}" \
             --data-ramdisk /tmp/data-seed.dbr \
-            --gpu-addon "$ADDON" 2>&1 | tee payload-build.log
-          find "$OUT" -maxdepth 3 -type f -name 'payload*' -print -exec ls -l {} \;
+            --gpu-addon "$ADDON"
+
+      - name: Stage the images
+        if: always()
+        working-directory: UniXNU
+        run: |
+          set -euxo pipefail
+          OUT=$(./unixnu status --json -D ../macOS-ForUke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          echo "output=$OUT"
+          mkdir -p "$GITHUB_WORKSPACE/images"
+          cp "$OUT/payload/payload.img" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
+          cp "$OUT/payload/payload.json" "$GITHUB_WORKSPACE/images/" 2>/dev/null || true
+          cp -R "$OUT/runtime" "$GITHUB_WORKSPACE/images/runtime" 2>/dev/null || true
+          cp -R "$OUT/device-tree" "$GITHUB_WORKSPACE/images/device-tree" 2>/dev/null || true
+          ls -lhR "$GITHUB_WORKSPACE/images" | head -40
+          df -h "$GITHUB_WORKSPACE"
 
       - name: Upload the payload
         if: always()
@@ -136,8 +159,8 @@ jobs:
         with:
           name: dcy-r16-payload
           path: |
+            images/
             UniXNU/out/**/payload/
-            UniXNU/out/**/runtime/
             UniXNU/out/**/device-tree/
           if-no-files-found: warn
           retention-days: 7
@@ -149,6 +172,5 @@ jobs:
           name: dcy-r16-payload-logs
           path: |
             UniXNU/out/**/logs/
-            UniXNU/payload-build.log
           if-no-files-found: warn
           retention-days: 7
