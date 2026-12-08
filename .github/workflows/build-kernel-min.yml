@@ -253,6 +253,19 @@ jobs:
           path: UniXNU/.cache/firmware/uke-gpu
           key: uke-gpu-firmware-v1
 
+      - name: Install the unit's GPU firmware (private inputs vendored for this unit)
+        run: |
+          set -eux
+          # The uke build embeds the Adreno 732 firmware and verifies it against the
+          # board's gpu.firmware_pins; the official bundle is never distributed, so the
+          # three files dumped from this unit (vendor + odm partitions) travel here.
+          mkdir -p UniXNU/.cache/firmware/uke-gpu
+          tar -xzf UniXNU-uke/ci/uke-gpu-firmware.tar.gz -C UniXNU/.cache/firmware/uke-gpu
+          ls -l UniXNU/.cache/firmware/uke-gpu
+          for f in gen71100_sqe.fw gen71100_gmu.bin gen71100_zap.mbn; do
+            test -f "UniXNU/.cache/firmware/uke-gpu/$f"
+          done
+
       # Upstream fix: put the flag in the core's recipe lists so no workflow needs this step.
       - name: Tolerate newer clang warning names in the archive recipes
         run: |
