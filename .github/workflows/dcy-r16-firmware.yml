@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Allenwdk/uefi-uke
-          ref: uke
+          ref: 8044f8f1de532e00c96e29141e563f7d5020700d
           path: uefi-uke
 
       - name: Check out DarwinBoot (r16-uke)
