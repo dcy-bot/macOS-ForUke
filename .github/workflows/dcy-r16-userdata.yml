@@ -1,0 +1,205 @@
+name: dcy-r16-userdata
+
+# Build the R16 userdata root image (OS + SystemOS + App windows with the regenerated
+# .vroot tables) so the userdata partition matches the R16 payload's root-policy
+# headers. The kernel rejects the old (b334-round) userdata with
+# "root step 3: root manifest rejected".
+on:
+  workflow_dispatch:
+    inputs:
+      defconfig:
+        required: true
+        default: uke-macos_defconfig
+      build:
+        required: true
+        default: 26C5035r
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+
+jobs:
+  userdata:
+    runs-on: macos-26
+    timeout-minutes: 150
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: UniXNU-uke
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: TongHuaQWQ/UniXNU
+          ref: macos
+          path: UniXNU
+
+      - name: Check out the SM7675 SoC layer
+        uses: actions/checkout@v4
+        with:
+          repository: Allenwdk/UniXNU-sm7675-common
+          ref: 98618c197e789acfd7ac6755ad23bf7e04881780
+          path: UniXNU-sm7675-common
+
+      - name: Install the host tools
+        run: |
+          set -x
+          for attempt in 1 2 3; do
+            if brew install cmake ninja unifdef llvm lld mtools dtc zstd openssl@3 blacktop/tap/ipsw; then break; fi
+            echo "::warning::brew install attempt $attempt failed; retrying"
+            brew update --quiet || true
+            sleep $((attempt * 10))
+          done
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Configure the device repository
+        working-directory: UniXNU
+        run: |
+          set -euxo pipefail
+          ./unixnu defconfig "${{ inputs.defconfig }}" -D ../UniXNU-uke
+          ./unixnu status --json -D ../UniXNU-uke | head -5
+
+      - name: Fetch the sources and the profile members
+        working-directory: UniXNU
+        run: |
+          set -euxo pipefail
+          ./unixnu fetch -D ../UniXNU-uke
+          ./unixnu ipsw fetch -D ../UniXNU-uke
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Regenerate the .vroot block tables
+        working-directory: UniXNU
+        run: |
+          set -euxo pipefail
+          mkdir -p /tmp/vroot
+          for comp in OS "Cryptex1,SystemOS" "Cryptex1,AppOS"; do
+            out=$(./unixnu ipsw fetch "$comp" -D ../UniXNU-uke | tail -1)
+            echo "$comp -> $out"
+            case "$out" in
+              *.aea) out=$(PYTHONPATH=scripts python3 -c 'import pathlib,sys; from unixnu.ipsw import decrypt_aea; print(decrypt_aea(pathlib.Path(sys.argv[1])))' "$out" | tail -1) ;;
+            esac
+            test -f "$out"
+            case "$comp" in
+              OS) name=OS ;;
+              "Cryptex1,SystemOS") name=SystemOS ;;
+              "Cryptex1,AppOS") name=App ;;
+            esac
+            echo "$name=$out" >> /tmp/vroot/windows.txt
+          done
+          cat /tmp/vroot/windows.txt
+          args=()
+          while IFS= read -r line; do args+=(--window "$line"); done < /tmp/vroot/windows.txt
+          python3 ../UniXNU-uke/ci/make-vroot-tables.py --device ../UniXNU-uke --build "${{ inputs.build }}" "${args[@]}"
+          ls -lh ../UniXNU-uke/scripts/policies/${{ inputs.build }}/*/hashes.bin
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Assemble the target tree
+        working-directory: UniXNU
+        run: |
+          set -euxo pipefail
+          ./unixnu tree -D ../UniXNU-uke
+
+      - name: Build the userdata root image
+        working-directory: UniXNU
+        run: |
+          set -euxo pipefail
+          ./unixnu build userdata -D ../UniXNU-uke
+          OUT=$(./unixnu status --json -D ../UniXNU-uke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          echo "output=$OUT"
+          ls -l "$OUT/userdata"
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Stage and split the image
+        working-directory: UniXNU
+        run: |
+          set -euxo pipefail
+          OUT=$(./unixnu status --json -D ../UniXNU-uke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          mkdir -p "$GITHUB_WORKSPACE/images"
+          zstd -T0 -3 --sparse "$OUT/userdata/userdata-root.img" -o "$GITHUB_WORKSPACE/images/userdata-root.img.zst"
+          SIZE=$(stat -f %z "$GITHUB_WORKSPACE/images/userdata-root.img.zst")
+          CHUNK=$(( (SIZE + 4) / 5 ))
+          ( cd "$GITHUB_WORKSPACE/images" && split -b "$CHUNK" -d -a 1 userdata-root.img.zst chunk- )
+          ( cd "$GITHUB_WORKSPACE/images" && shasum -a 256 chunk-* userdata-root.img.zst > userdata-chunks.sha256 )
+          cat "$GITHUB_WORKSPACE/images/userdata-chunks.sha256"
+          ls -lh "$GITHUB_WORKSPACE/images"
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Upload the chunk manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-r16-userdata-manifest
+          path: |
+            images/userdata-chunks.sha256
+            images/userdata-root.json
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload chunk 0
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-r16-userdata-0
+          path: images/chunk-0
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload chunk 1
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-r16-userdata-1
+          path: images/chunk-1
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload chunk 2
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-r16-userdata-2
+          path: images/chunk-2
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload chunk 3
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-r16-userdata-3
+          path: images/chunk-3
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload chunk 4
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uke-r16-userdata-4
+          path: images/chunk-4
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dcy-r16-userdata-logs
+          path: |
+            UniXNU/out/**/logs/
+          if-no-files-found: warn
+          retention-days: 7
