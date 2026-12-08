@@ -1,9 +1,9 @@
 name: dcy-r16-payload
 
 # Build the R16 payload (kernel collection + .lzma + ADT + Data seed + owner trust
-# bundle with the GPU addon CDHashes) from the CI artifacts of the matching R16
-# kernel and addon runs. The payload runtime builds host tools with xcrun, so this
-# job must run on macOS (the Linux container lacks the macOS SDK).
+# bundle) from the CI artifacts of the matching R16 kernel. The payload runtime
+# builds host tools with xcrun, so this job must run on macOS. Pass addon_run_id=0
+# for a GPU-less boot test (no GPU addon, GPU kernel args stripped from the ADT).
 on:
   workflow_dispatch:
     inputs:
@@ -14,6 +14,7 @@ on:
         required: true
         default: '0'
       addon_run_id:
+        description: 'GPU addon artifact run id, or 0 to build the payload without the addon'
         required: true
         default: '0'
       seed_run_id:
@@ -60,6 +61,7 @@ jobs:
           path: kernel-artifact
 
       - name: Download the GPU addon artifact
+        if: inputs.addon_run_id != '0'
         uses: actions/download-artifact@v4
         with:
           name: macos27-gpu-addon
@@ -103,18 +105,25 @@ jobs:
         working-directory: UniXNU
         env:
           UNIXNU_UNIQUE_CHIP_ID: ${{ inputs.unique_chip_id }}
+          WITH_ADDON: ${{ inputs.addon_run_id != '0' }}
         run: |
           set -euxo pipefail
           KERNEL=$(find "$GITHUB_WORKSPACE/kernel-artifact" -name 'kernel.macho' -print -quit)
-          ADDON=$(find "$GITHUB_WORKSPACE/addon-artifact" -name 'gpuaddon-macos27.bin' -print -quit)
           SEED=$(find "$GITHUB_WORKSPACE/seed-artifact" -name 'data.dbr' -print -quit)
-          test -n "$KERNEL"; test -n "$ADDON"; test -n "$SEED"
+          test -n "$KERNEL"; test -n "$SEED"
           cp "$SEED" /tmp/data-seed.dbr
+          ADDON=""
+          if [ "$WITH_ADDON" = "true" ]; then
+            ADDON=$(find "$GITHUB_WORKSPACE/addon-artifact" -name 'gpuaddon-macos27.bin' -print -quit)
+            test -n "$ADDON"
+          fi
           python3 - <<'PY'
-          import re
+          import os, re
           from pathlib import Path
           path = Path('../macOS-ForUke/board.toml')
           text = path.read_text()
+          with_addon = os.environ['WITH_ADDON'] == 'true'
+
           header = re.search(r'(?m)^\[payload\.runtime\][ \t]*$', text)
           if not header:
               raise SystemExit('board.toml has no [payload.runtime] section')
@@ -124,19 +133,46 @@ jobs:
           body, enabled = re.subn(r'(?m)^enabled = false[ \t]*$', 'enabled = true', body, count=1)
           body, bt = re.subn(r'(?m)^bluetooth_tool = .*$',
                              '# bluetooth_tool parked: needs device BT firmware in CI', body, count=1)
-          print(f'runtime enabled={enabled} bluetooth parked={bt}')
-          path.write_text(text[:header.end()] + body + text[end:])
+          if not with_addon:
+              if re.search(r'(?m)^gpu_addon = ', body):
+                  body = re.sub(r'(?m)^gpu_addon = .*$', 'gpu_addon = false', body, count=1)
+              else:
+                  body = body + 'gpu_addon = false\n'
+          text = text[:header.end()] + body + text[end:]
+
+          if not with_addon:
+              gpu_args = ('gpu-addon=1', 'gpu-metal=1', 'gpu-dcvs=1', 'fb-gpu=1',
+                          'sheng-gpu-owned-coherent=1', 'gpu-power=9')
+              lines, removed = [], []
+              for line in text.splitlines(keepends=True):
+                  token = line.strip().strip(',').strip('"')
+                  if token in gpu_args:
+                      removed.append(token)
+                      continue
+                  lines.append(line)
+              text = ''.join(lines)
+              print('removed gpu args:', removed)
+          print(f'runtime enabled={enabled} bluetooth parked={bt} addon={with_addon}')
+          path.write_text(text)
           PY
-          grep -n '^enabled\|bluetooth_tool' ../macOS-ForUke/board.toml
+          grep -n '^enabled\|gpu_addon\|bluetooth_tool' ../macOS-ForUke/board.toml
+          grep -c 'gpu-addon=1\|gpu-metal=1' ../macOS-ForUke/board.toml || true
           OUT=$(./unixnu status --json -D ../macOS-ForUke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
           python3 ../macOS-ForUke/ci/make-root-policy-bundle.py \
             --device ../macOS-ForUke --build 26C5035r \
             --output "$OUT/tree/build/sheng-source-storage/root-policies.bin"
-          ./unixnu build payload -D ../macOS-ForUke \
-            --kernel "$KERNEL" \
-            --unique-chip-id "${{ inputs.unique_chip_id }}" \
-            --data-ramdisk /tmp/data-seed.dbr \
-            --gpu-addon "$ADDON"
+          if [ "$WITH_ADDON" = "true" ]; then
+            ./unixnu build payload -D ../macOS-ForUke \
+              --kernel "$KERNEL" \
+              --unique-chip-id "${{ inputs.unique_chip_id }}" \
+              --data-ramdisk /tmp/data-seed.dbr \
+              --gpu-addon "$ADDON"
+          else
+            ./unixnu build payload -D ../macOS-ForUke \
+              --kernel "$KERNEL" \
+              --unique-chip-id "${{ inputs.unique_chip_id }}" \
+              --data-ramdisk /tmp/data-seed.dbr
+          fi
 
       - name: Stage the images
         if: always()
