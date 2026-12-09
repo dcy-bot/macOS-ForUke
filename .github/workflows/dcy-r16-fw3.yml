@@ -1,0 +1,117 @@
+name: dcy-r16-fw3
+
+# Build the boot image from the author's verified firmware repository
+# TongHuaQWQ/uefi-uke@uke (7.20 GiB MemoryMapLib reclaim + UkeButtonsDxe /
+# UkeHandoffDxe / UkeProgressDxe / UkeUsbLogDxe), instead of the bare
+# Allenwdk/uefi-uke tree that has no Uke DXE drivers.
+on:
+  workflow_dispatch:
+    inputs:
+      defconfig:
+        required: true
+        default: uke-macos_defconfig
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@v4
+        with:
+          path: macOS-ForUke
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: TongHuaQWQ/UniXNU
+          ref: macos
+          path: UniXNU
+
+      - name: Check out the author firmware (uefi-uke, uke branch)
+        uses: actions/checkout@v4
+        with:
+          repository: TongHuaQWQ/uefi-uke
+          ref: 7cceb1800ec452757c1a795e811c2e27d5390813
+          path: uefi-uke
+
+      - name: Check out DarwinBoot (r16-uke)
+        uses: actions/checkout@v4
+        with:
+          repository: TongHuaQWQ/DarwinBoot
+          ref: r16-uke
+          path: DarwinBoot
+
+      - name: Install the uke vendor binaries
+        run: |
+          set -eux
+          mkdir -p uefi-uke/Binaries/uke
+          tar -xzf macOS-ForUke/ci/uke-binaries.tar.gz -C uefi-uke/Binaries/uke
+          ls -l uefi-uke/Binaries/uke/RawFiles/SecParti.cfg uefi-uke/Binaries/uke/RawFiles/uefiplat.cfg
+          ls uefi-uke/Binaries/uke | head -20
+
+      - name: Install the host tools
+        run: |
+          set -x
+          sudo apt-get update
+          sudo apt-get install -y build-essential git curl python3 python3-pip python3-venv \
+            clang lld llvm uuid-dev nasm acpica-tools device-tree-compiler mtools \
+            unifdef libssl-dev ninja-build
+          python3 -m pip install --break-system-packages -r uefi-uke/pip-requirements.txt || \
+            python3 -m pip install -r uefi-uke/pip-requirements.txt
+          for t in clang lld-link llvm-ar python3 make dtc fdtget fdtput mformat; do command -v "$t" || echo "MISSING $t"; done
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Configure and fetch
+        working-directory: UniXNU
+        run: |
+          set -euxo pipefail
+          ./unixnu defconfig "${{ inputs.defconfig }}" -D ../macOS-ForUke
+          ./unixnu fetch -D ../macOS-ForUke
+          ./unixnu tree -D ../macOS-ForUke
+
+      - name: Build the firmware
+        working-directory: UniXNU
+        run: |
+          set -euxo pipefail
+          ./unixnu build firmware --uefi ../uefi-uke -D ../macOS-ForUke \
+            --local-module driver:DarwinBoot=../DarwinBoot --skip-preflight 2>&1 | tee firmware-build.log
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Build the boot image
+        working-directory: UniXNU
+        run: |
+          set -euxo pipefail
+          DTB="$GITHUB_WORKSPACE/macOS-ForUke/ci/vendor_boot.dtb"
+          ./unixnu bootimg -D ../macOS-ForUke --uefi ../uefi-uke --dtb "$DTB" 2>&1 | tee bootimg-build.log
+          OUT=$(./unixnu status --json -D ../macOS-ForUke | python3 -c 'import json,sys;print(json.load(sys.stdin)["output"])')
+          find "$OUT" -maxdepth 3 -type f \( -name '*.img' -o -name '*.fd' -o -name '*.dtb' -o -name '*.json' \) -print -exec ls -l {} \;
+
+      - name: Upload the images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dcy-r16-boot3
+          path: |
+            UniXNU/out/**/boot/
+            UniXNU/out/**/firmware/
+            UniXNU/out/**/tree/build/uke/
+            uefi-uke/Build/ukePkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dcy-r16-fw3-logs
+          path: |
+            UniXNU/out/**/logs/
+            UniXNU/firmware-build.log
+            UniXNU/bootimg-build.log
+            uefi-uke/Build/ukePkg/DEBUG_CLANGPDB/FV/*.log
+          if-no-files-found: warn
+          retention-days: 7
