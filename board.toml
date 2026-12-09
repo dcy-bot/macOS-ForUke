@@ -735,7 +735,8 @@ kernel_args = [
   # CoreImage on that device instead of the null-GL crash loop.
   # Stage the runtime addon into /private/var/ngpu (zzy-native-gpu-addon-mount.patch reads `gpu-addon`,
   # not `sheng-gpu-addon`; required for Metal, macOS boot shims and Bluetooth firmware/userspace).
-  "gpu-addon=1",
+  "ethernet=1",
+    "gpu-addon=1",
   # Round B14 measures AppleImage4's waits, not the graphics stack: iconservices and the staged-app
   # copy sit past root mount, and the kernel command line is capped at 1000 bytes (it was 987 before
   # the two fileset-wait args below). Restore both once the kext stage is passed.
@@ -756,6 +757,7 @@ kernel_args = [
   "offline-mobile-graphics-load=1",
   # Boot-time Ethernet en0 (ShengEthernet) + Adreno 732 GPU + AGXAccelerator + Metal handoff
     "battery=1",
+    "uke-wifi=3",
     "dpu-scanout=2",
   # "sheng-wifi-aj=1",
   "sheng-log=1",
@@ -828,7 +830,8 @@ kernel_args = [
   # process trace) or `log-bluetooth=3` (HCI ring buffer) or `bt-rails=0` (skip RPMh vote) when
   # debugging (keep total kernel_args <= 1000 bytes).
     # "bt-rails=0",
-  "disable-watchdogd=1",
+  "bluetooth=1",
+    "disable-watchdogd=1",
   # "exec-log=1",
   "log=1",
   # "log-gpu=1",
@@ -862,7 +865,6 @@ kernel_args = [
   # stays too: that is the argument package/ShengPlatformPower.cpp reads for our own integration.
   "pmgr=2",
   # NativeUfs.cpp:1566 reads `data-persist` (not `sheng-data-persist`).
-  "native-ufs-diagnostics=1",
     "data-persist=2",
   # "sheng-staged-apps=1",   (see the note above: dropped for the 1000-byte command-line cap)
   # sheng-log=1 is OFF for this round, and it is the one variable changed. It is the switch for
